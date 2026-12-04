@@ -41,6 +41,7 @@ struct wlr_surface;
 struct wlr_xdg_popup;
 struct wlr_xdg_dialog_v1;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_icon_v1;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_configure_event;
 
@@ -130,6 +131,9 @@ namespace umbriel {
     void forEachSurface(SurfaceIterator iterator, void* data) const;
     void forEachPopupSurface(SurfaceIterator iterator, void* data) const;
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    const std::string& iconName() const { return m_iconName; }
+    uint64_t iconSerial() const { return m_iconSerial; }
+    std::optional<std::vector<uint8_t>> encodeIconPng() const;
     ContentType contentType() const { return m_contentType; }
     // The view's frame: it carries the position, parent, stacking order, and visibility of the whole window. Its
     // content tree (surfaces, borders, backdrop, blur, and animation effects) sits at (0, 0) inside it, above the
@@ -639,6 +643,7 @@ namespace umbriel {
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
+    void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -1015,6 +1020,9 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
+    std::string m_iconName;
+    uint64_t m_iconSerial = 0;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;

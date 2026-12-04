@@ -793,6 +793,8 @@ namespace umbriel {
       entry["active"] = view.activated();
       entry["app_id"] = view.appId() != nullptr ? view.appId() : "";
       entry["title"] = view.title() != nullptr ? view.title() : "";
+      entry["icon_name"] = view.iconName();
+      entry["icon_serial"] = view.iconSerial();
       entry["xdg_tag"] = view.xdgTag().value_or("");
       entry["content_type"] = contentTypeName(view.contentType());
       entry["floating"] = view.floating();
@@ -910,6 +912,63 @@ namespace umbriel {
       windows.push_back(windowEntry(server, *v, pendingLayouts));
     }
     return nlohmann::json{{"ok", windows}};
+  }
+
+  nlohmann::json IpcCommands::windowIcon(Server& server, IpcArgs args) {
+    if (args.size() != 1 || args[0].empty()) {
+      return nlohmann::json{{"err", "usage: window-icon <window-id>"}};
+    }
+    const std::string_view targetId = args[0];
+    const View* target = nullptr;
+    for (const auto& view : server.views()) {
+      if (!view->mapped()) {
+        continue;
+      }
+      const char* id = view->extForeignIdentifier();
+      if (id != nullptr && targetId == id) {
+        target = view.get();
+        break;
+      }
+    }
+    if (target == nullptr) {
+      return nlohmann::json{{"err", "unknown window"}};
+    }
+
+    std::string pngBase64;
+    if (const auto png = target->encodeIconPng(); png.has_value() && !png->empty()) {
+      static constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      pngBase64.reserve(((png->size() + 2U) / 3U) * 4U);
+      size_t i = 0;
+      while (i + 2U < png->size()) {
+        const uint32_t triple = (static_cast<uint32_t>((*png)[i]) << 16U)
+            | (static_cast<uint32_t>((*png)[i + 1U]) << 8U)
+            | static_cast<uint32_t>((*png)[i + 2U]);
+        pngBase64.push_back(kAlphabet[(triple >> 18U) & 0x3FU]);
+        pngBase64.push_back(kAlphabet[(triple >> 12U) & 0x3FU]);
+        pngBase64.push_back(kAlphabet[(triple >> 6U) & 0x3FU]);
+        pngBase64.push_back(kAlphabet[triple & 0x3FU]);
+        i += 3U;
+      }
+      if (i < png->size()) {
+        const uint32_t b0 = (*png)[i];
+        const uint32_t b1 = (i + 1U < png->size()) ? (*png)[i + 1U] : 0U;
+        const uint32_t triple = (b0 << 16U) | (b1 << 8U);
+        pngBase64.push_back(kAlphabet[(triple >> 18U) & 0x3FU]);
+        pngBase64.push_back(kAlphabet[(triple >> 12U) & 0x3FU]);
+        pngBase64.push_back(i + 1U < png->size() ? kAlphabet[(triple >> 6U) & 0x3FU] : '=');
+        pngBase64.push_back('=');
+      }
+    }
+
+    return nlohmann::json{
+        {"ok",
+         {
+             {"id", targetId},
+             {"icon_name", target->iconName()},
+             {"icon_serial", target->iconSerial()},
+             {"png_base64", pngBase64},
+         }}
+    };
   }
 
   // The view the window actions target. The qualified call keeps the shared
@@ -1698,6 +1757,8 @@ namespace umbriel {
        &IpcCommands::effects, &printEffects},
       {"windows", "", "list windows (app id and title)", IpcCommandGroup::Inspect, false, &IpcCommands::windows,
        &printWindows},
+      {"window-icon", "<window-id>", "inspect a window's icon", IpcCommandGroup::Inspect, true,
+       &IpcCommands::windowIcon, nullptr},
       {"focused-window", "", "print the focused window (app id and title)", IpcCommandGroup::Inspect, false,
        &IpcCommands::focusedWindow, &printWindowRow},
       {"workspaces", "", "list workspaces and their layouts", IpcCommandGroup::Inspect, false, &IpcCommands::workspaces,

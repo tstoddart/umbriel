@@ -80,6 +80,7 @@ struct wlr_xdg_activation_v1;
 struct wlr_xdg_activation_token_v1;
 struct wlr_xdg_decoration_manager_v1;
 struct wlr_xdg_shell;
+struct wlr_xdg_toplevel_icon_manager_v1;
 struct wlr_xdg_toplevel_tag_manager_v1;
 struct wlr_server_decoration_manager;
 struct wlr_ext_workspace_group_handle_v1;
@@ -586,6 +587,7 @@ namespace umbriel {
     static void onNewOutput(wl_listener* listener, void* data);
     static void onNewInput(wl_listener* listener, void* data);
     static void onNewXdgToplevel(wl_listener* listener, void* data);
+    static void onSetXdgToplevelIcon(wl_listener* listener, void* data);
     static void onSetXdgToplevelTag(wl_listener* listener, void* data);
     static void onNewXdgDialog(wl_listener* listener, void* data);
     static void onNewXdgPopup(wl_listener* listener, void* data);
@@ -800,6 +802,7 @@ namespace umbriel {
     unsigned m_outputFrameDepth = 0;
     wlr_scene_output_layout* m_sceneLayout = nullptr;
     wlr_xdg_shell* m_xdgShell = nullptr;
+    wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;
     wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
     wlr_xdg_decoration_manager_v1* m_xdgDecorationManager = nullptr;
     wlr_server_decoration_manager* m_serverDecorationManager = nullptr;
@@ -1048,6 +1051,7 @@ namespace umbriel {
     wl_listener m_newOutput{};
     wl_listener m_newInput{};
     wl_listener m_newXdgToplevel{};
+    wl_listener m_setXdgToplevelIcon{};
     wl_listener m_setXdgToplevelTag{};
     wl_listener m_newXdgDialog{};
     wl_listener m_newXdgPopup{};

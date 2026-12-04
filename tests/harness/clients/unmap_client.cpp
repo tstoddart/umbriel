@@ -54,6 +54,7 @@
 #include "xdg-dialog-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "xdg-toplevel-icon-v1-client-protocol.h"
 #include "xdg-toplevel-tag-v1-client-protocol.h"
 
 #include <algorithm>
@@ -107,6 +108,7 @@ namespace {
     wl_shm* shm = nullptr;
     xdg_wm_base* wmBase = nullptr;
     xdg_activation_v1* activation = nullptr;
+    xdg_toplevel_icon_manager_v1* xdgIconManager = nullptr;
     xdg_toplevel_tag_manager_v1* xdgTagManager = nullptr;
     xdg_wm_dialog_v1* dialogManager = nullptr;
     zxdg_exporter_v2* exporter = nullptr;
@@ -702,6 +704,10 @@ namespace {
       state.activation = static_cast<xdg_activation_v1*>(
           wl_registry_bind(registry, name, &xdg_activation_v1_interface, std::min(version, 1U))
       );
+    } else if (std::strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name) == 0) {
+      state.xdgIconManager = static_cast<xdg_toplevel_icon_manager_v1*>(
+          wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, std::min(version, 1U))
+      );
     } else if (std::strcmp(interface, xdg_toplevel_tag_manager_v1_interface.name) == 0) {
       state.xdgTagManager = static_cast<xdg_toplevel_tag_manager_v1*>(
           wl_registry_bind(registry, name, &xdg_toplevel_tag_manager_v1_interface, std::min(version, 1U))
@@ -910,6 +916,9 @@ int main(int argc, char** argv) {
   const char* updatedContentType = std::getenv("CONTENT_TYPE_AFTER_MAP");
   const char* initialXdgTag = std::getenv("XDG_TAG");
   const char* updatedXdgTag = std::getenv("XDG_TAG_AFTER_MAP");
+  const char* initialXdgIconName = std::getenv("XDG_ICON_NAME");
+  const bool initialXdgIconBuffer = std::getenv("XDG_ICON_BUFFER") != nullptr;
+  const bool clearXdgIconAfterMap = std::getenv("XDG_ICON_CLEAR_AFTER_MAP") != nullptr;
   const char* updatedTitle = std::getenv("TITLE_AFTER_MAP");
   // A toplevel that never sets a title, which is distinct from one that sets an empty title.
   const bool skipTitle = std::getenv("NO_TITLE") != nullptr;
@@ -920,6 +929,7 @@ int main(int argc, char** argv) {
   const bool updateOnStdin = repaintOnStdin
       || updatedContentType != nullptr
       || updatedXdgTag != nullptr
+      || clearXdgIconAfterMap
       || updatedTitle != nullptr
       || maximizeOnStdin
       || minimizeOnStdin
@@ -1029,6 +1039,11 @@ int main(int argc, char** argv) {
   }
   if ((initialXdgTag != nullptr || updatedXdgTag != nullptr) && state.xdgTagManager == nullptr) {
     std::println(stderr, "unmap-client: compositor is missing xdg_toplevel_tag_manager_v1");
+    return EXIT_FAILURE;
+  }
+  if ((initialXdgIconName != nullptr || initialXdgIconBuffer || clearXdgIconAfterMap)
+      && state.xdgIconManager == nullptr) {
+    std::println(stderr, "unmap-client: compositor is missing xdg_toplevel_icon_manager_v1");
     return EXIT_FAILURE;
   }
 
@@ -1247,6 +1262,23 @@ int main(int argc, char** argv) {
   if (initialXdgTag != nullptr) {
     xdg_toplevel_tag_manager_v1_set_toplevel_tag(state.xdgTagManager, state.toplevel, initialXdgTag);
   }
+  Buffer iconBuffer{};
+  if (initialXdgIconName != nullptr || initialXdgIconBuffer) {
+    xdg_toplevel_icon_v1* icon = xdg_toplevel_icon_manager_v1_create_icon(state.xdgIconManager);
+    if (initialXdgIconName != nullptr) {
+      xdg_toplevel_icon_v1_set_name(icon, initialXdgIconName);
+    }
+    if (initialXdgIconBuffer) {
+      iconBuffer = createBuffer(state, 16, 16);
+      if (iconBuffer.resource == nullptr) {
+        std::println(stderr, "unmap-client: failed to allocate icon buffer");
+        return EXIT_FAILURE;
+      }
+      xdg_toplevel_icon_v1_add_buffer(icon, iconBuffer.resource, 1);
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, icon);
+    xdg_toplevel_icon_v1_destroy(icon);
+  }
   if (state.requestMaximized) {
     // A restored client state is requested before the initial commit. This lets
     // the compositor include it in the first configure instead of treating it
@@ -1449,12 +1481,20 @@ int main(int argc, char** argv) {
               xdg_toplevel_tag_manager_v1_set_toplevel_tag(state.xdgTagManager, state.toplevel, updatedXdgTag);
               state.xdgTagUpdated = true;
             }
+            if (clearXdgIconAfterMap) {
+              xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, nullptr);
+            }
             if (updatedTitle != nullptr && !state.titleUpdated) {
               xdg_toplevel_set_title(state.toplevel, updatedTitle);
               state.titleUpdated = true;
             }
             wl_display_flush(state.display);
-            std::println("{}", updatedXdgTag != nullptr ? "xdg-tag-updated" : "content-type-updated");
+            std::println(
+                "{}",
+                clearXdgIconAfterMap           ? "xdg-icon-cleared"
+                    : updatedXdgTag != nullptr ? "xdg-tag-updated"
+                                               : "content-type-updated"
+            );
             std::fflush(stdout);
           } else if (!state.mapped && remapOnStdin) {
             queueRemap(state);
@@ -1509,6 +1549,10 @@ int main(int argc, char** argv) {
   if (state.xdgTagManager != nullptr) {
     xdg_toplevel_tag_manager_v1_destroy(state.xdgTagManager);
   }
+  if (state.xdgIconManager != nullptr) {
+    xdg_toplevel_icon_manager_v1_destroy(state.xdgIconManager);
+  }
+  destroyBuffer(iconBuffer);
   if (state.dialogManager != nullptr) {
     xdg_wm_dialog_v1_destroy(state.dialogManager);
   }

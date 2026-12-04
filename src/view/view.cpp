@@ -21,10 +21,16 @@ extern "C" {
 #include "view/size_hints.h"
 #include "view/view_internal.h"
 // clang-format off
+#include <cairo.h>
 #include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <drm_fourcc.h>
+#include <limits>
 #include <ranges>
 #include <utility>
 #include <variant>
+#include <vector>
 #include "wlr.h"
 // clang-format on
 #include "workspace/scratchpad.h"
@@ -291,6 +297,10 @@ namespace umbriel {
   }
 
   View::~View() {
+    if (m_xdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
+      m_xdgIcon = nullptr;
+    }
     pixman_region32_fini(&m_clientBlurRegion);
     clearLaunchPlacement(true, true);
     if (m_effectSelectionIdle != nullptr) {
@@ -1192,6 +1202,97 @@ namespace umbriel {
     if (trusted || !m_deferredActivationTrusted.has_value()) {
       m_deferredActivationTrusted = trusted;
     }
+  }
+
+  void View::setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon) {
+    const std::string prevName = m_iconName;
+    const uint64_t prevSerial = m_iconSerial;
+
+    if (m_xdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
+      m_xdgIcon = nullptr;
+    }
+    m_iconName.clear();
+    m_iconSerial = 0;
+
+    if (icon != nullptr) {
+      if (icon->name != nullptr) {
+        m_iconName = icon->name;
+      }
+      if (wl_list_empty(&icon->buffers) == 0) {
+        m_xdgIcon = wlr_xdg_toplevel_icon_v1_ref(icon);
+        static uint64_t nextIconSerial = 0;
+        m_iconSerial = ++nextIconSerial;
+      }
+    }
+
+    if ((m_iconName != prevName || m_iconSerial != prevSerial) && m_mapped) {
+      m_server->scheduleIpcWindowsEvent();
+    }
+  }
+
+  std::optional<std::vector<uint8_t>> View::encodeIconPng() const {
+    if (m_xdgIcon == nullptr || wl_list_empty(&m_xdgIcon->buffers) != 0) {
+      return std::nullopt;
+    }
+
+    const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = nullptr;
+    uint64_t bestScore = 0;
+    wlr_xdg_toplevel_icon_v1_buffer* entry = nullptr;
+    wl_list_for_each(entry, &m_xdgIcon->buffers, link) {
+      if (entry->buffer == nullptr || entry->buffer->width <= 0 || entry->buffer->height <= 0 || entry->scale <= 0) {
+        continue;
+      }
+      const uint64_t scaledW = static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->scale);
+      const uint64_t scaledH = static_cast<uint64_t>(entry->buffer->height) * static_cast<uint64_t>(entry->scale);
+      const uint64_t score = scaledW * scaledH;
+      if (bestEntry == nullptr || score > bestScore) {
+        bestEntry = entry;
+        bestScore = score;
+      }
+    }
+    if (bestEntry == nullptr) {
+      return std::nullopt;
+    }
+
+    wlr_buffer* buffer = bestEntry->buffer;
+    void* pixels = nullptr;
+    uint32_t format = DRM_FORMAT_INVALID;
+    size_t stride = 0;
+    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride)) {
+      return std::nullopt;
+    }
+
+    std::optional<std::vector<uint8_t>> result;
+    const int width = buffer->width;
+    const int height = buffer->height;
+    const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
+    const bool supportedFormat = (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888);
+    const bool sizeValid = rowBytes > 0 && static_cast<size_t>(height) <= std::numeric_limits<size_t>::max() / rowBytes;
+    if (supportedFormat && pixels != nullptr && stride >= rowBytes && sizeValid) {
+      std::vector<uint8_t> copied(rowBytes * static_cast<size_t>(height));
+      const auto* src = static_cast<const uint8_t*>(pixels);
+      for (int y = 0; y < height; ++y) {
+        std::memcpy(copied.data() + static_cast<size_t>(y) * rowBytes, src + static_cast<size_t>(y) * stride, rowBytes);
+      }
+      const cairo_format_t cairoFormat = format == DRM_FORMAT_ARGB8888 ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24;
+      cairo_surface_t* surface =
+          cairo_image_surface_create_for_data(copied.data(), cairoFormat, width, height, static_cast<int>(rowBytes));
+      if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+        std::vector<uint8_t> png;
+        const auto writeChunk = [](void* closure, const unsigned char* data, unsigned int length) -> cairo_status_t {
+          auto* out = static_cast<std::vector<uint8_t>*>(closure);
+          out->insert(out->end(), data, data + length);
+          return CAIRO_STATUS_SUCCESS;
+        };
+        if (cairo_surface_write_to_png_stream(surface, writeChunk, &png) == CAIRO_STATUS_SUCCESS && !png.empty()) {
+          result = std::move(png);
+        }
+      }
+      cairo_surface_destroy(surface);
+    }
+    wlr_buffer_end_data_ptr_access(buffer);
+    return result;
   }
 
   void View::setXdgTag(std::string_view tag) {

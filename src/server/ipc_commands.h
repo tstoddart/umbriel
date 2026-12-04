@@ -32,6 +32,7 @@ namespace umbriel {
     static std::optional<EffectAudio> parseAudioSpectrum(const nlohmann::json& request);
     static nlohmann::json effects(Server& server, IpcArgs args);
     static nlohmann::json windows(Server& server, IpcArgs args);
+    static nlohmann::json windowIcon(Server& server, IpcArgs args);
     static nlohmann::json focusedWindow(Server& server, IpcArgs args);
     static nlohmann::json workspaces(Server& server, IpcArgs args);
     static nlohmann::json submap(Server& server, IpcArgs args);

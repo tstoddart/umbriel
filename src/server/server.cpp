@@ -915,6 +915,17 @@ namespace umbriel {
     m_setXdgToplevelTag.notify = onSetXdgToplevelTag;
     wl_signal_add(&m_xdgToplevelTagManager->events.set_tag, &m_setXdgToplevelTag);
 
+    m_xdgToplevelIconManager = wlr_xdg_toplevel_icon_manager_v1_create(m_display, 1);
+    if (m_xdgToplevelIconManager == nullptr) {
+      throw std::runtime_error("failed to create XDG toplevel icon manager");
+    }
+    std::array<int, 8> preferredIconSizes = {16, 24, 32, 48, 64, 96, 128, 256};
+    wlr_xdg_toplevel_icon_manager_v1_set_sizes(
+        m_xdgToplevelIconManager, preferredIconSizes.data(), preferredIconSizes.size()
+    );
+    m_setXdgToplevelIcon.notify = onSetXdgToplevelIcon;
+    wl_signal_add(&m_xdgToplevelIconManager->events.set_icon, &m_setXdgToplevelIcon);
+
     m_xdgDecorationManager = wlr_xdg_decoration_manager_v1_create(m_display);
     m_newXdgDecoration.notify = onNewXdgDecoration;
     wl_signal_add(&m_xdgDecorationManager->events.new_toplevel_decoration, &m_newXdgDecoration);
@@ -1124,6 +1135,7 @@ namespace umbriel {
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
     wl_list_remove(&m_newXdgToplevel.link);
+    wl_list_remove(&m_setXdgToplevelIcon.link);
     wl_list_remove(&m_setXdgToplevelTag.link);
     wl_list_remove(&m_newXdgDialog.link);
     wl_list_remove(&m_newXdgPopup.link);
